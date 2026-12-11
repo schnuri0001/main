@@ -1,1 +1,694 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#08090b">
+  <title>Schnur · Fokus</title>
+  <style>
+    * { box-sizing: border-box; }
+    :root { 
+      --cyan: #00ffc8; 
+      --pink: #ff426f; 
+      --violet: #9a5cff; 
+    }
 
+    body {
+      margin: 0; 
+      min-height: 100vh; 
+      overflow: hidden; 
+      color: #f5f5f7;
+      background: #050608;
+      font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      -webkit-font-smoothing: antialiased;
+      display: grid;
+      place-items: center;
+    }
+
+    /* =========================================
+       VIDEO HINTERGRUND
+       ========================================= */
+    .video-fallback {
+      position: fixed;
+      inset: 0;
+      z-index: -3;
+      background: linear-gradient(125deg, #050608 0%, #0a1118 40%, #0d0a18 100%);
+    }
+    .video-fallback::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(circle at 20% 30%, color-mix(in oklab, var(--cyan) 15%, transparent) 0%, transparent 50%),
+                  radial-gradient(circle at 80% 70%, color-mix(in oklab, var(--violet) 15%, transparent) 0%, transparent 50%);
+      animation: pulse-bg 10s ease-in-out infinite alternate;
+    }
+    @keyframes pulse-bg { 0% { opacity: 0.5; } 100% { opacity: 1; } }
+
+    .video-bg {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      z-index: -2;
+      pointer-events: none;
+    }
+    .video-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: -1;
+      pointer-events: none;
+      background: radial-gradient(ellipse at 50% 50%, rgba(8, 9, 11, 0.35) 0%, rgba(8, 9, 11, 0.85) 100%);
+    }
+
+    /* =========================================
+       PANEL BASIS
+       ========================================= */
+    .panel { 
+      position: fixed; 
+      z-index: 4; 
+      border: 1px solid rgba(255, 255, 255, 0.1); 
+      border-radius: 24px; 
+      background: rgba(15, 17, 21, 0.65); 
+      backdrop-filter: blur(24px) saturate(150%); 
+      -webkit-backdrop-filter: blur(24px) saturate(150%); 
+      box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.1); 
+    }
+
+    /* =========================================
+       ZENTRALE UHR / TIMER-ORB
+       ========================================= */
+    .center-clock {
+      position: relative;
+      width: min(65vmin, 480px);
+      aspect-ratio: 1;
+      z-index: 2;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      user-select: none;
+      -webkit-user-select: none;
+      transition: transform 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+    .center-clock:hover { transform: scale(1.015); }
+    .center-clock:active { transform: scale(0.985); }
+
+    .clock-ring { position: absolute; inset: 0; overflow: visible; transform: rotate(-90deg); }
+    .ring-bg { fill: none; stroke: rgba(255,255,255,0.08); stroke-width: 2; }
+    .ring-fg { 
+      fill: none; 
+      stroke: var(--cyan);
+      stroke-width: 3; 
+      stroke-linecap: round; 
+      filter: drop-shadow(0 0 12px color-mix(in oklab, var(--cyan) 80%, transparent)); 
+      opacity: 0.6; 
+      transition: stroke-dashoffset 0.3s linear, opacity 0.4s, stroke-width 0.3s;
+    }
+    .center-clock.running .ring-fg { opacity: 1; stroke-width: 4; }
+    .center-clock.done .ring-fg { opacity: 1; stroke-width: 6; }
+
+    .clock-glow { 
+      position: absolute; inset: 15%; 
+      border-radius: 50%; 
+      background: radial-gradient(circle at 50% 50%, color-mix(in oklab, var(--cyan) 25%, transparent) 0%, transparent 70%); 
+      filter: blur(50px); 
+      opacity: 0.25; 
+      transition: opacity 0.5s; 
+    }
+    .center-clock.running .clock-glow { opacity: 0.75; animation: pulse-glow 4s ease-in-out infinite; }
+    @keyframes pulse-glow { 0%, 100% { transform: scale(0.9); } 50% { transform: scale(1.1); } }
+
+    .clock-content { position: relative; z-index: 2; text-align: center; pointer-events: none; }
+    .main-time { 
+      font-size: clamp(56px, 11vmin, 100px); 
+      font-weight: 800; 
+      font-variant-numeric: tabular-nums; 
+      letter-spacing: -0.03em; 
+      color: #ffffff; 
+      text-shadow: 0 4px 30px rgba(0, 0, 0, 0.6); 
+      line-height: 1; 
+      transition: color 0.4s, text-shadow 0.4s;
+    }
+    .sub-label { 
+      margin-top: 12px; 
+      font-size: 11px; 
+      letter-spacing: 0.22em; 
+      text-transform: uppercase; 
+      color: rgba(255,255,255,0.55); 
+      font-weight: 600;
+      transition: color 0.4s;
+    }
+    .center-clock.done .main-time { color: var(--cyan); text-shadow: 0 0 40px var(--cyan); }
+    .center-clock.running .sub-label { color: var(--cyan); }
+
+    /* =========================================
+       TIMER PANEL (standardmäßig verborgen)
+       ========================================= */
+    .focus-panel { 
+      top: 32px; 
+      right: 32px; 
+      width: 320px; 
+      padding: 24px; 
+      display: flex; 
+      flex-direction: column; 
+      gap: 16px;
+      opacity: 0;
+      visibility: hidden;
+      transform: translateY(-8px) scale(0.96);
+      transition: opacity 0.3s cubic-bezier(0.25, 1, 0.5, 1), transform 0.3s cubic-bezier(0.25, 1, 0.5, 1), visibility 0.3s;
+    }
+    .focus-panel.show {
+      opacity: 1;
+      visibility: visible;
+      transform: translateY(0) scale(1);
+    }
+
+    .panel-header { display: flex; align-items: center; justify-content: space-between; }
+    .panel-title { margin: 0; font-size: 14px; letter-spacing: 0.1em; text-transform: uppercase; color: rgba(255,255,255,0.6); font-weight: 700; }
+
+    .presets-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+    .preset-btn {
+      padding: 12px 0; border-radius: 12px; background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1);
+      color: #fff; font-weight: 600; cursor: pointer; transition: all 0.2s; font-family: inherit; font-size: inherit;
+    }
+    .preset-btn:hover { background: rgba(255,255,255,0.1); transform: translateY(-2px); }
+    .preset-btn.active { background: color-mix(in oklab, var(--cyan) 20%, transparent); border-color: var(--cyan); color: var(--cyan); box-shadow: 0 0 15px -3px var(--cyan); }
+
+    .custom-time-wrapper { display: none; grid-template-columns: 1fr 1fr 1fr; gap: 8px; animation: fade-in 0.3s; }
+    .custom-time-wrapper.show { display: grid; }
+    .time-field { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+    .time-field input { width: 100%; padding: 10px; border-radius: 10px; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.1); color: #fff; font-size: 18px; font-weight: 600; text-align: center; outline: none; transition: border 0.2s; font-family: inherit; }
+    .time-field input:focus { border-color: var(--cyan); }
+    .time-field span { font-size: 10px; color: rgba(255,255,255,0.5); text-transform: uppercase; letter-spacing: 0.1em; }
+
+    .edit-toggle-btn { background: none; border: none; color: var(--cyan); font-size: 12px; cursor: pointer; text-decoration: underline; padding: 0; margin-top: -8px; font-family: inherit; }
+
+    .session-input { width: 100%; padding: 12px 16px; border-radius: 12px; background: rgba(0,0,0,0.3); border: 1px solid rgba(255,255,255,0.1); color: #fff; font-size: 13px; outline: none; transition: border 0.2s; font-family: inherit; }
+    .session-input:focus { border-color: var(--cyan); }
+    .session-input::placeholder { color: rgba(255,255,255,0.4); }
+
+    .main-controls { display: flex; gap: 10px; margin-top: 4px; }
+    .btn-start { 
+      flex: 2; padding: 16px; border-radius: 14px; border: none; font-weight: 700; font-size: 15px; cursor: pointer;
+      background: linear-gradient(135deg, var(--cyan), var(--violet)); color: #000; transition: transform 0.2s, box-shadow 0.2s;
+      box-shadow: 0 4px 15px -3px var(--cyan); font-family: inherit;
+    }
+    .btn-start:hover { transform: translateY(-2px); box-shadow: 0 8px 25px -3px var(--cyan); }
+    .btn-reset { flex: 1; padding: 16px; border-radius: 14px; border: 1px solid rgba(255,255,255,0.15); background: rgba(255,255,255,0.05); color: #fff; font-weight: 600; cursor: pointer; transition: background 0.2s; font-family: inherit; }
+    .btn-reset:hover { background: rgba(255,255,255,0.15); }
+
+    .info-row { display: flex; justify-content: space-between; align-items: center; padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.08); font-size: 12px; color: rgba(255,255,255,0.6); }
+    .badge { background: rgba(255,255,255,0.1); padding: 2px 8px; border-radius: 99px; font-weight: 700; color: #fff; }
+
+    /* =========================================
+       BOTTOM CONTROLS
+       ========================================= */
+    .bottom-bar { position: fixed; bottom: 32px; left: 50%; transform: translateX(-50%); display: flex; gap: 12px; z-index: 5; }
+    .icon-btn {
+      width: 50px; height: 50px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.15); background: rgba(15,17,21,0.6);
+      backdrop-filter: blur(10px); color: #fff; font-size: 20px; display: grid; place-items: center; cursor: pointer; transition: all 0.2s; font-family: inherit;
+    }
+    .icon-btn:hover { background: rgba(255,255,255,0.15); transform: scale(1.1); }
+    .icon-btn.active { background: color-mix(in oklab, var(--cyan) 20%, transparent); border-color: var(--cyan); color: var(--cyan); }
+
+    /* =========================================
+       TOAST & CREDIT
+       ========================================= */
+    .toast { position: fixed; bottom: 100px; left: 50%; transform: translateX(-50%) translateY(20px); z-index: 20; padding: 12px 24px; border-radius: 99px; background: rgba(0,0,0,0.8); border: 1px solid var(--cyan); color: var(--cyan); font-weight: 600; font-size: 13px; opacity: 0; pointer-events: none; backdrop-filter: blur(10px); transition: all 0.3s cubic-bezier(0.34, 1.56, 0.64, 1); }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    .video-credit { 
+      position: fixed; bottom: 12px; right: 16px; z-index: 10; 
+      font-size: 10.5px; color: rgba(255,255,255,0.5); letter-spacing: 0.03em; 
+      text-decoration: none; background: rgba(0,0,0,0.25); padding: 4px 10px; 
+      border-radius: 99px; backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.08); 
+      transition: color 0.2s, background 0.2s;
+    }
+    .video-credit:hover { color: rgba(255,255,255,0.85); background: rgba(0,0,0,0.45); }
+
+    @media (max-width: 800px) {
+      .focus-panel { top: auto; bottom: 16px; right: 16px; left: 16px; width: auto; max-width: 400px; margin: 0 auto; padding: 20px; }
+      .center-clock { width: min(80vw, 320px); }
+      .bottom-bar { display: none; }
+      .video-credit { bottom: auto; top: 12px; right: 12px; }
+    }
+
+    @keyframes fade-in { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: translateY(0); } }
+  </style>
+</head>
+<body>
+  <!-- Video-Hintergrund -->
+  <div class="video-fallback"></div>
+  <video class="video-bg" autoplay loop muted playsinline preload="auto">
+    <source src="https://videos.pexels.com/video-files/2098989/2098989-hd_1920_1080_30fps.mp4" type="video/mp4">
+  </video>
+  <div class="video-overlay"></div>
+
+  <!-- Zentrale Uhr / Timer -->
+  <div class="center-clock">
+    <svg class="clock-ring" viewBox="0 0 240 240">
+      <circle class="ring-bg" cx="120" cy="120" r="112"/>
+      <circle class="ring-fg" cx="120" cy="120" r="112"/>
+    </svg>
+    <div class="clock-glow"></div>
+    <div class="clock-content">
+      <div class="main-time">--:--</div>
+      <div class="sub-label">Uhrzeit</div>
+    </div>
+  </div>
+
+  <!-- Timer Panel -->
+  <section class="panel focus-panel">
+    <div class="panel-header">
+      <h2 class="panel-title">Fokus-Timer</h2>
+    </div>
+
+    <div class="presets-grid">
+      <button class="preset-btn" data-seconds="300">5 Min</button>
+      <button class="preset-btn active" data-seconds="1500">25 Min</button>
+      <button class="preset-btn" data-seconds="3600">1 Std</button>
+    </div>
+
+    <button class="edit-toggle-btn">Eigene Zeit einstellen</button>
+    <div class="custom-time-wrapper">
+      <label class="time-field"><input class="hours" type="number" min="0" max="6" value="0"><span>Std</span></label>
+      <label class="time-field"><input class="minutes" type="number" min="0" max="59" value="25"><span>Min</span></label>
+      <label class="time-field"><input class="seconds" type="number" min="0" max="59" value="0"><span>Sek</span></label>
+    </div>
+
+    <input class="session-input" type="text" maxlength="60" placeholder="Woran arbeitest du?">
+
+    <div class="main-controls">
+      <button class="btn-start">Start</button>
+      <button class="btn-reset">Reset</button>
+    </div>
+
+    <div class="info-row">
+      <span>Heute abgeschlossen</span>
+      <span class="badge">0</span>
+    </div>
+  </section>
+
+  <!-- Bottom Bar -->
+  <div class="bottom-bar">
+    <button class="icon-btn music-btn" title="Ambient Sound">♪</button>
+    <button class="icon-btn fullscreen-btn" title="Vollbild">⛶</button>
+  </div>
+
+  <div class="toast"></div>
+
+  <a class="video-credit" href="https://www.pexels.com/video/aerial-view-of-a-forest-2098989/" target="_blank" rel="noopener">
+    Video: Pexels · Green Forest
+  </a>
+
+  <script>
+    (() => {
+      "use strict";
+
+      const $  = s => document.querySelector(s);
+      const $$ = s => [...document.querySelectorAll(s)];
+
+      /* ==========================================
+         STATE
+         ========================================== */
+      const STORAGE_KEY = "schnur_homepage.v2";
+      let state = (() => { try { return JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}"); } catch { return {}; } })();
+      const saveState = patch => {
+        Object.assign(state, patch);
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch {}
+      };
+
+      /* ==========================================
+         ELEMENTE
+         ========================================== */
+      const clockEl      = $(".center-clock");
+      const mainTime     = $(".main-time");
+      const subLabel     = $(".sub-label");
+      const ringEl       = $(".ring-fg");
+      const focusPanel   = $(".focus-panel");
+      const editToggle   = $(".edit-toggle-btn");
+      const customTime   = $(".custom-time-wrapper");
+      const hoursInput   = $(".hours");
+      const minutesInput = $(".minutes");
+      const secondsInput = $(".seconds");
+      const sessionInput = $(".session-input");
+      const timerBtn     = $(".btn-start");
+      const resetBtn     = $(".btn-reset");
+      const sessionBadge = $(".badge");
+      const musicBtn     = $(".music-btn");
+      const fullscreenBtn= $(".fullscreen-btn");
+      const toast        = $(".toast");
+
+      /* ==========================================
+         RING
+         ========================================== */
+      const R = 112, C = 2 * Math.PI * R;
+      ringEl.style.strokeDasharray = C;
+      ringEl.style.strokeDashoffset = 0;
+
+      const MAX_SECONDS = 6 * 3600, MIN_SECONDS = 1;
+
+      /* ==========================================
+         TIMER STATE
+         ========================================== */
+      const TIMER = {
+        totalMs: 25 * 60_000,
+        remainingMs: 25 * 60_000,
+        endsAt: null,
+        running: false,
+        intervalId: null,
+        done: false
+      };
+
+      const isIdle = () => !TIMER.running && !TIMER.done && TIMER.remainingMs === TIMER.totalMs;
+
+      /* ==========================================
+         FORMAT HELPER
+         ========================================== */
+      const pad2 = n => String(n).padStart(2, "0");
+      const formatClock = d => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+      const formatCountdown = ms => {
+        const t = Math.max(0, Math.ceil(ms / 1000));
+        const h = Math.floor(t / 3600);
+        const m = Math.floor((t % 3600) / 60);
+        const s = t % 60;
+        return h > 0 ? `${h}:${pad2(m)}:${pad2(s)}` : `${pad2(m)}:${pad2(s)}`;
+      };
+      const dateFmt = new Intl.DateTimeFormat("de-DE", { weekday: "long", day: "numeric", month: "long" });
+
+      /* ==========================================
+         ANZEIGE
+         ========================================== */
+      const updateClockIdle = () => {
+        const now = new Date();
+        mainTime.textContent = formatClock(now);
+        subLabel.textContent = dateFmt.format(now);
+        // Ring zeigt verbleibende Sekunden der Minute (voll → leer)
+        ringEl.style.strokeDashoffset = C * (now.getSeconds() / 60);
+      };
+
+      const updateTimerUI = () => {
+        timerBtn.textContent = TIMER.running
+          ? "Pause"
+          : (TIMER.remainingMs < TIMER.totalMs && !TIMER.done ? "Weiter" : "Start");
+
+        clockEl.classList.toggle("running", TIMER.running);
+        clockEl.classList.toggle("done", TIMER.done);
+
+        if (isIdle()) {
+          updateClockIdle();
+        } else {
+          mainTime.textContent = formatCountdown(TIMER.remainingMs);
+          const p = TIMER.totalMs > 0 ? TIMER.remainingMs / TIMER.totalMs : 1;
+          ringEl.style.strokeDashoffset = C * (1 - p);
+          if (TIMER.done) subLabel.textContent = "Fertig";
+          else if (TIMER.running) subLabel.textContent = "Fokus läuft";
+          else subLabel.textContent = "Pausiert";
+        }
+
+        document.title = TIMER.done
+          ? "⏱ Fertig! - Schnur"
+          : (TIMER.running ? `${formatCountdown(TIMER.remainingMs)} - Schnur` : "Schnur · Fokus");
+      };
+
+      /* ==========================================
+         TICK / TIMER
+         ========================================== */
+      const tick = () => {
+        if (!TIMER.running) return;
+        TIMER.remainingMs = Math.max(0, TIMER.endsAt - performance.now());
+        updateTimerUI();
+        if (TIMER.remainingMs <= 0) completeTimer();
+      };
+
+      const startTimer = () => {
+        if (TIMER.running) return;
+        if (TIMER.remainingMs <= 0) TIMER.remainingMs = TIMER.totalMs;
+        TIMER.endsAt = performance.now() + TIMER.remainingMs;
+        TIMER.running = true;
+        TIMER.done = false;
+        if (TIMER.intervalId) clearInterval(TIMER.intervalId);
+        TIMER.intervalId = setInterval(tick, 50);
+        updateTimerUI();
+      };
+
+      const pauseTimer = () => {
+        if (!TIMER.running) return;
+        TIMER.remainingMs = Math.max(0, TIMER.endsAt - performance.now());
+        TIMER.running = false;
+        TIMER.endsAt = null;
+        if (TIMER.intervalId) { clearInterval(TIMER.intervalId); TIMER.intervalId = null; }
+        updateTimerUI();
+      };
+
+      const resetTimer = () => {
+        TIMER.running = false;
+        TIMER.endsAt = null;
+        TIMER.remainingMs = TIMER.totalMs;
+        TIMER.done = false;
+        if (TIMER.intervalId) { clearInterval(TIMER.intervalId); TIMER.intervalId = null; }
+        updateTimerUI();
+      };
+
+      const completeTimer = () => {
+        TIMER.running = false;
+        TIMER.remainingMs = 0;
+        TIMER.done = true;
+        if (TIMER.intervalId) { clearInterval(TIMER.intervalId); TIMER.intervalId = null; }
+        updateTimerUI();
+
+        playChime();
+
+        const today = new Date().toISOString().slice(0, 10);
+        const current = (state.sessions && state.sessions.date === today) ? state.sessions.count : 0;
+        saveState({ sessions: { date: today, count: current + 1 } });
+        updateSessionUI();
+      };
+
+      /* ==========================================
+         PRESETS / EINGABE
+         ========================================== */
+      const getInputSeconds = () => {
+        const h = Math.min(6,  Math.max(0, Math.floor(Number(hoursInput.value)   || 0)));
+        const m = Math.min(59, Math.max(0, Math.floor(Number(minutesInput.value) || 0)));
+        const s = Math.min(59, Math.max(0, Math.floor(Number(secondsInput.value) || 0)));
+        hoursInput.value = h; minutesInput.value = m; secondsInput.value = s;
+        return Math.max(MIN_SECONDS, Math.min(MAX_SECONDS, h * 3600 + m * 60 + s));
+      };
+
+      const setTimerFromSeconds = totalSeconds => {
+        totalSeconds = Math.max(MIN_SECONDS, Math.min(MAX_SECONDS, Math.round(totalSeconds)));
+
+        hoursInput.value   = Math.floor(totalSeconds / 3600);
+        minutesInput.value = Math.floor((totalSeconds % 3600) / 60);
+        secondsInput.value = totalSeconds % 60;
+
+        TIMER.totalMs = totalSeconds * 1000;
+        TIMER.remainingMs = TIMER.totalMs;
+        TIMER.running = false;
+        TIMER.endsAt = null;
+        TIMER.done = false;
+        if (TIMER.intervalId) { clearInterval(TIMER.intervalId); TIMER.intervalId = null; }
+
+        saveState({ seconds: totalSeconds });
+        updateTimerUI();
+
+        let matchFound = false;
+        $$(".preset-btn").forEach(b => {
+          const isMatch = Number(b.dataset.seconds) === totalSeconds;
+          b.classList.toggle("active", isMatch);
+          if (isMatch) matchFound = true;
+        });
+
+        if (!matchFound) {
+          customTime.classList.add("show");
+          editToggle.textContent = "Eigene Zeit ausblenden";
+        }
+      };
+
+      const updateSessionUI = () => {
+        const today = new Date().toISOString().slice(0, 10);
+        sessionBadge.textContent = (state.sessions && state.sessions.date === today) ? state.sessions.count : 0;
+      };
+
+      /* ==========================================
+         EVENTS
+         ========================================== */
+      timerBtn.onclick = () => TIMER.running ? pauseTimer() : startTimer();
+      resetBtn.onclick = resetTimer;
+
+      editToggle.onclick = () => {
+        const shown = customTime.classList.toggle("show");
+        editToggle.textContent = shown ? "Eigene Zeit ausblenden" : "Eigene Zeit einstellen";
+      };
+
+      [hoursInput, minutesInput, secondsInput].forEach(el => {
+        el.onchange = () => setTimerFromSeconds(getInputSeconds());
+      });
+
+      $$(".preset-btn").forEach(btn => {
+        btn.onclick = () => setTimerFromSeconds(Number(btn.dataset.seconds));
+      });
+
+      // Klick auf die Uhr → Timer-Panel toggeln
+      clockEl.addEventListener("click", () => {
+        focusPanel.classList.toggle("show");
+      });
+
+      // Klick außerhalb schließt das Panel
+      document.addEventListener("click", e => {
+        if (!focusPanel.classList.contains("show")) return;
+        if (focusPanel.contains(e.target)) return;
+        if (clockEl.contains(e.target)) return;
+        focusPanel.classList.remove("show");
+      });
+
+      // Escape schließt das Panel
+      document.addEventListener("keydown", e => {
+        if (e.key === "Escape" && focusPanel.classList.contains("show")) {
+          focusPanel.classList.remove("show");
+        }
+      });
+
+      /* ==========================================
+         INIT
+         ========================================== */
+      setTimerFromSeconds(state.seconds || 1500);
+      sessionInput.value = state.sessionLabel || "";
+      sessionInput.oninput = () => saveState({ sessionLabel: sessionInput.value });
+      updateSessionUI();
+
+      // Uhr-Tick (nur wenn Timer idle)
+      setInterval(() => { if (isIdle()) updateClockIdle(); }, 1000);
+      updateClockIdle();
+
+      /* ==========================================
+         AMBIENT SOUND
+         ========================================== */
+      let audioContext = null;
+      const getAudio = () => {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return null;
+        if (!audioContext) audioContext = new AC();
+        if (audioContext.state === "suspended") audioContext.resume().catch(() => {});
+        return audioContext;
+      };
+
+      const playChime = () => {
+        const ctx = getAudio(); if (!ctx) return;
+        const now = ctx.currentTime;
+        [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
+          const t = now + i * 0.15;
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.value = freq;
+          gain.gain.setValueAtTime(0, t);
+          gain.gain.linearRampToValueAtTime(0.15, t + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.001, t + 1.2);
+          osc.connect(gain).connect(ctx.destination);
+          osc.start(t);
+          osc.stop(t + 1.3);
+        });
+      };
+
+      let ambientGain = null, ambientOsc = [], musicOn = false;
+
+      const startAmbient = () => {
+        const ctx = getAudio(); if (!ctx) return;
+        ambientGain = ctx.createGain();
+        ambientGain.gain.setValueAtTime(0, ctx.currentTime);
+        ambientGain.gain.linearRampToValueAtTime(0.03, ctx.currentTime + 2);
+        ambientGain.connect(ctx.destination);
+
+        [{ frequency: 110, volume: 0.5 }, { frequency: 164.81, volume: 0.3 }, { frequency: 220, volume: 0.1 }].forEach(tone => {
+          const osc = ctx.createOscillator();
+          const g = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.value = tone.frequency;
+          g.gain.value = tone.volume;
+          osc.connect(g).connect(ambientGain);
+          osc.start();
+          ambientOsc.push(osc);
+        });
+        musicOn = true;
+        musicBtn.classList.add("active");
+      };
+
+      const stopAmbient = () => {
+        const ctx = audioContext;
+        if (!ctx || !musicOn) return;
+        ambientGain.gain.setTargetAtTime(0, ctx.currentTime, 0.2);
+        setTimeout(() => {
+          ambientOsc.forEach(o => { try { o.stop(); o.disconnect(); } catch {} });
+          ambientOsc = [];
+          try { ambientGain.disconnect(); } catch {}
+          ambientGain = null;
+        }, 1000);
+        musicOn = false;
+        musicBtn.classList.remove("active");
+      };
+
+      musicBtn.onclick = () => musicOn ? stopAmbient() : startAmbient();
+
+      /* ==========================================
+         FULLSCREEN
+         ========================================== */
+      fullscreenBtn.onclick = async () => {
+        try {
+          if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
+          else await document.exitFullscreen();
+        } catch {}
+      };
+
+      /* ==========================================
+         TOAST
+         ========================================== */
+      const showToast = text => {
+        toast.textContent = text;
+        toast.classList.add("show");
+        setTimeout(() => toast.classList.remove("show"), 2000);
+      };
+
+      /* ==========================================
+         EASTER EGG: "schnur"
+         ========================================== */
+      let eggBuffer = "";
+      document.addEventListener("keydown", e => {
+        const tag = document.activeElement?.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA") return;
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        if (e.key.length !== 1) return;
+
+        eggBuffer += e.key.toLowerCase();
+        if (eggBuffer.length > 6) eggBuffer = eggBuffer.slice(-6);
+
+        if (eggBuffer === "schnur") {
+          eggBuffer = "";
+          showToast("✦ Secret gefunden");
+          setTimeout(() => window.open("schnur.html", "_blank", "noopener"), 600);
+        }
+      });
+
+      /* ==========================================
+         SHORTCUTS
+         ========================================== */
+      document.addEventListener("keydown", e => {
+        const tag = document.activeElement?.tagName;
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "BUTTON") return;
+
+        switch (e.key.toLowerCase()) {
+          case " ":
+            e.preventDefault();
+            timerBtn.click();
+            break;
+          case "r": resetTimer(); break;
+          case "f": fullscreenBtn.click(); break;
+          case "m": musicBtn.click(); break;
+        }
+      });
+
+    })();
+  </script>
+</body>
+</html>
